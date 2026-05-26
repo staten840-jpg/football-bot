@@ -1,0 +1,81 @@
+import os
+import logging
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
+from groq import Groq
+import httpx
+import asyncio
+
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+
+logging.basicConfig(format="%(asctime)s - %(levelname)s - %(message)s", level=logging.INFO)
+
+SYSTEM_PROMPT = """Sen professional futbol tahlilchisisisan. Ismingiz "SofaScore AI".
+
+Har bir tahlilda quyidagilarni ko'rsat:
+⚽ SO'NGGI NATIJALAR - Jamoaning oxirgi 5 o'yini
+🏥 JAMOA HOLATI - Travmalar, diskvalifikatsiyalar  
+🔄 TRANSFERLAR - Yangi kelgan/ketgan o'yinchilar ta'siri
+📊 STATISTIKA - Gol, assist, possession, xG
+🏆 LIGA TAHLILI - Liga xususiyatlari, uy/tashqari farqi
+🎯 PROGNOZ - Asosiy variant, muqobil, ishonch foizi
+
+Har doim o'zbekcha yoz. Professional va aniq bo'l."""
+
+async def analyze(query: str) -> str:
+    try:
+        client = Groq(api_key=GROQ_API_KEY)
+        response = client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": f"Quyidagini tahlil qil va prognoz ber: {query}"}
+            ],
+            max_tokens=3000
+        )
+        return response.choices[0].message.content
+    except Exception as e:
+        return f"❌ Xatolik: {str(e)}"
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    keyboard = [
+        [InlineKeyboardButton("⚽ O'yin Tahlili", callback_data="match"),
+         InlineKeyboardButton("🏟️ Jamoa", callback_data="team")],
+        [InlineKeyboardButton("🏆 Liga", callback_data="league"),
+         InlineKeyboardButton("📊 Prognoz", callback_data="predict")],
+    ]
+    await update.message.reply_text(
+        "🤖 *SofaScore AI Analyst*\n\nQaysi o'yin, jamoa yoki ligani tahlil qilishni xohlaysiz?\n\nShunchaki yozing yoki tugma bosing!",
+        reply_markup=InlineKeyboardMarkup(keyboard),
+        parse_mode="Markdown"
+    )
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text
+    msg = await update.message.reply_text("🔍 Tahlil qilinmoqda... ⏳")
+    result = await analyze(text)
+    await msg.delete()
+    await update.message.reply_text(result[:4000])
+
+async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    hints = {
+        "match": "⚽ Misol: *Real Madrid vs Barcelona* yozing",
+        "team": "🏟️ Misol: *Liverpool holati* yozing",
+        "league": "🏆 Misol: *Premier League tahlil* yozing",
+        "predict": "📊 Misol: *PSG vs Bayern prognoz* yozing",
+    }
+    await q.edit_message_text(hints.get(q.data, "Yozing!"), parse_mode="Markdown")
+
+def main():
+    app = Application.builder().token(TELEGRAM_TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CallbackQueryHandler(handle_callback))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    print("✅ Bot ishlamoqda!")
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
